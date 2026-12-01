@@ -12,124 +12,126 @@ from pymol import cmd
 
 
 def extract_frame_num(filename: str) -> int:
-    """Extracts integer frame/time index from strings like 'frame_10.pdb' or 'frame10.pdb'."""
-    match = re.search(r'\d+', os.path.basename(filename))
-    return int(match.group(0)) if match else -1
+	"""Extracts integer frame/time index from strings like 'frame_10.pdb' or 'frame10.pdb'."""
+	match = re.search(r'\d+', os.path.basename(filename))
+	return int(match.group(0)) if match else -1
 
 
 def calculate_rmsd_pymol(frame_dir: str, ref_pdb_path: str, output_csv: str, length_ns: float):
-    if not os.path.exists(frame_dir):
-        raise FileNotFoundError(f"Input frame directory not found: {frame_dir}")
-    if not os.path.isdir(frame_dir):
-        raise NotADirectoryError(f"Provided path is not a directory: {frame_dir}")
-    if not os.path.exists(ref_pdb_path):
-        raise FileNotFoundError(f"Reference canonical PDB structure not found: {ref_pdb_path}")
+	if not os.path.exists(frame_dir):
+		raise FileNotFoundError(f"Input frame directory not found: {frame_dir}")
+	if not os.path.isdir(frame_dir):
+		raise NotADirectoryError(f"Provided path is not a directory: {frame_dir}")
+	if not os.path.exists(ref_pdb_path):
+		raise FileNotFoundError(f"Reference canonical PDB structure not found: {ref_pdb_path}")
 
-    os.makedirs(os.path.dirname(os.path.abspath(output_csv)), exist_ok=True)
+	os.makedirs(os.path.dirname(os.path.abspath(output_csv)), exist_ok=True)
 
-    # Re-initialize PyMOL session cleanly
-    cmd.reinitialize()
+	# Re-initialize PyMOL session cleanly
+	cmd.reinitialize()
 
-    # Load reference structure
-    ref_obj = "reference_structure"
-    cmd.load(ref_pdb_path, object=ref_obj)
+	# Load reference structure
+	ref_obj = "reference_structure"
+	cmd.load(ref_pdb_path, object=ref_obj)
 
-    # Locate frame PDBs (supports nested folder structures inside frame_dir)
-    frame_pdbs = sorted(
-        glob.glob(os.path.join(frame_dir, "**", "*.pdb"), recursive=True),
-        key=extract_frame_num
-    )
+	# Locate frame PDBs (supports nested folder structures inside frame_dir)
+	frame_pdbs = sorted(
+		glob.glob(os.path.join(frame_dir, "**", "*.pdb"), recursive=True),
+		key=extract_frame_num
+	)
 
-    if not frame_pdbs:
-        raise FileNotFoundError(f"No PDB frames found inside directory: {frame_dir}")
+	if not frame_pdbs:
+		raise FileNotFoundError(f"No PDB frames found inside directory: {frame_dir}")
 
-    print(f"Loaded {len(frame_pdbs)} frames from {frame_dir} for RMSD calculation against {ref_pdb_path}")
+	print(f"Loaded {len(frame_pdbs)} frames from {frame_dir} for RMSD calculation against {ref_pdb_path}")
 
-    data_rms = []
+	data_rms = []
 
-    for pdb_path in frame_pdbs:
-        frame_num = extract_frame_num(pdb_path)
-        if frame_num < 0:
-            continue
+	for pdb_path in frame_pdbs:
+		frame_num = extract_frame_num(pdb_path)
+		if frame_num < 0:
+			continue
 
-        frame_obj = f"frame_{frame_num}"
-        cmd.load(pdb_path, object=frame_obj)
+		frame_obj = f"frame_{frame_num}"
+		cmd.load(pdb_path, object=frame_obj)
 
-        # 1. C-alpha RMSD (standard structural drift metric)
-        ca_rms = cmd.align(f"{frame_obj} and name CA", f"{ref_obj} and name CA")[0]
+		# 1. C-alpha RMSD (standard structural drift metric)
+		ca_rms = cmd.align(f"{frame_obj} and name CA", f"{ref_obj} and name CA")[0]
 
-        # 2. Backbone RMSD (C, CA, N, O)
-        bb_rms = cmd.align(f"{frame_obj} and name C+CA+N+O", f"{ref_obj} and name C+CA+N+O")[0]
+		# 2. Backbone RMSD (C, CA, N, O)
+		bb_rms = cmd.align(f"{frame_obj} and name C+CA+N+O", f"{ref_obj} and name C+CA+N+O")[0]
 
-        # 3. All Heavy Atoms RMSD (non-hydrogen)
-        heavy_rms = cmd.align(f"{frame_obj} and not elem H", f"{ref_obj} and not elem H")[0]
+		# 3. All Heavy Atoms RMSD (non-hydrogen)
+		heavy_rms = cmd.align(f"{frame_obj} and not elem H", f"{ref_obj} and not elem H")[0]
 
-        data_rms.append({
-            "frame": frame_num,
-            "rmsd_ca_A": round(ca_rms, 4),
-            "rmsd_bb_A": round(bb_rms, 4),
-            "rmsd_heavy_A": round(heavy_rms, 4)
-        })
+		data_rms.append({
+			"frame": frame_num,
+			"rmsd_ca_A": round(ca_rms, 4),
+			"rmsd_bb_A": round(bb_rms, 4),
+			"rmsd_heavy_A": round(heavy_rms, 4)
+		})
 
-        cmd.delete(frame_obj)
+		cmd.delete(frame_obj)
 
-    cmd.delete(ref_obj)
+	cmd.delete(ref_obj)
 
-    # Calculate time scaling based on max frame
-    if not data_rms:
-        raise ValueError("No valid frames processed to calculate RMSD.")
-    
-    max_frame = max(rec["frame"] for rec in data_rms)
-    
-    if max_frame == 0:
-        time_step_ns = 0.0
-    elif max_frame < 0:
-        raise ValueError(f"Invalid max_frame parsed ({max_frame}). Unable to compute time scaling.")
-    else:
-        time_step_ns = length_ns / max_frame
+	# Calculate time scaling cleanly to prevent floating-point drift
+	# Calculate time scaling cleanly to prevent floating-point drift
+	num_records = len(data_rms)
+	if num_records == 0:
+		raise ValueError("No valid frames processed to calculate RMSD.")
 
-    print(f"Max frame detected: {max_frame} | Time scale: {time_step_ns:.4f} ns/frame")
+	min_frame = min(rec["frame"] for rec in data_rms)
+	max_frame = max(rec["frame"] for rec in data_rms)
 
-    # Update time_ns for each record using the calculated scaling factor
-    for rec in data_rms:
-        rec["time_ns"] = round(rec["frame"] * time_step_ns, 4)
+	if num_records > 1 and max_frame > min_frame:
+		frame_stride = (max_frame - min_frame) / (num_records - 1)
+		total_nominal_frames = max_frame + frame_stride - min_frame
+		time_step_ns = length_ns / total_nominal_frames
+	else:
+		time_step_ns = 0.0
 
-    # Build DataFrame, sort chronologically, and save CSV
-    df = pd.DataFrame(data_rms)
-    df = df.sort_values(by="frame").reset_index(drop=True)
-    
-    # Ensure column order is logical
-    df = df[["frame", "time_ns", "rmsd_ca_A", "rmsd_bb_A", "rmsd_heavy_A"]]
-    
-    df.to_csv(output_csv, index=False)
+	print(f"Frame range: [{min_frame} - {max_frame}] ({num_records} frames) | Time scale: {time_step_ns:.4f} ns/unit")
 
-    print(f"✅ RMSD calculations successfully saved to {output_csv} ({len(df)} entries)")
+	# Update time_ns for each record as float64 rounded to 2 decimal places (0.0, 2.0, 4.0, ...)
+	for rec in data_rms:
+		rec["time_ns"] = round(float((rec["frame"] - min_frame) * time_step_ns), 2)
+
+	# Build DataFrame, sort chronologically, and save CSV
+	df = pd.DataFrame(data_rms)
+	df = df.sort_values(by="frame").reset_index(drop=True)
+	
+	# Ensure column order is logical
+	df = df[["frame", "time_ns", "rmsd_ca_A", "rmsd_bb_A", "rmsd_heavy_A"]]
+	df.to_csv(output_csv, index=False)
+
+	print(f"✅ RMSD calculations successfully saved to {output_csv} ({len(df)} entries)")
 
 
 def parse_length_ns(full_protocol: str) -> float:
-    # Match numbers followed by 'us' or 'ns' anywhere in the protocol name
-    match = re.search(r'(\d+(?:\.\d+)?)\s*(us|ns)', full_protocol, re.IGNORECASE)
-    if match:
-        val, unit = float(match.group(1)), match.group(2).lower()
-        return val * 1000.0 if unit == "us" else val
+	# Match numbers followed by 'us' or 'ns' anywhere in the protocol name
+	match = re.search(r'(\d+(?:\.\d+)?)\s*(us|ns)', full_protocol, re.IGNORECASE)
+	if match:
+		val, unit = float(match.group(1)), match.group(2).lower()
+		return val * 1000.0 if unit == "us" else val
 
-    raise ValueError(f"Could not parse length from protocol string '{full_protocol}'")
+	raise ValueError(f"Could not parse length from protocol string '{full_protocol}'")
 
 
 def main():
-    if len(sys.argv) < 5:
-        print("Usage: python calculate_rmsd.py <frame_dir> <canonical_pdb> <output_csv> <full_protocol>")
-        sys.exit(1)
+	if len(sys.argv) < 5:
+		print("Usage: python calculate_rmsd.py <frame_dir> <canonical_pdb> <output_csv> <full_protocol>")
+		sys.exit(1)
 
-    frame_dir = sys.argv[1]
-    ref_pdb_path = sys.argv[2]
-    output_csv = sys.argv[3]
-    full_protocol = sys.argv[4]
+	frame_dir = sys.argv[1]
+	ref_pdb_path = sys.argv[2]
+	output_csv = sys.argv[3]
+	full_protocol = sys.argv[4]
 
-    length_ns = parse_length_ns(full_protocol)
+	length_ns = parse_length_ns(full_protocol)
 
-    calculate_rmsd_pymol(frame_dir, ref_pdb_path, output_csv, length_ns)
+	calculate_rmsd_pymol(frame_dir, ref_pdb_path, output_csv, length_ns)
 
 
 if __name__ == "__main__":
-    main()
+	main()

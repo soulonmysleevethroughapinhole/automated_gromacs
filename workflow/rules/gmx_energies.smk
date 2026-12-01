@@ -5,51 +5,16 @@
 # This should allow the identification native-like states
 
 import os
+import sys
 import shutil
 import pandas as pd
 
-ruleorder: schedule_std100_rerun > schedule_custom_rerun
+sys.path.insert(0, os.path.abspath("workflow/lib"))
+from config_resolver import resolve_rerun_energy_targets
+
 
 def get_rerun_energy_targets(config):
-	targets = []
-
-	for pdb in config.get("pdbs", []):
-		# handle empiricals
-		empirical_base = f'results/gromacs/{pdb}/empirical/canonical_structure'
-		# Gather custom protocols and standard_100ns
-		custom_entries = config.get("custom_simulations", {}).get(pdb, {}).get("empirical_canonical_structure", [])
-		
-		# NOTE: TEMPORARILY DISABLE CUSTOM RERUNS 
-		#protocols = [e["protocol"] for e in custom_entries if "protocol" in e]
-		protocols = ["standard_100ns"]
-		
-
-
-		if not protocols:
-			protocols = ["standard_100ns"]
-			
-		for proto in protocols:
-			done_file = f"{empirical_base}/{proto}/md_results/md_completed.txt"
-			if os.path.exists(done_file):
-				#targets.append(f"data/gmx_rerun/{pdb}/empirical/canonical_structure/{proto}/gmx_rerun_energies_parsed.csv")
-				targets.append(f"results/analysis/{pdb}/empirical/canonical_structure/{proto}/scored_united_data.csv")
-		#parsed_energies = "data/gmx_rerun/{pdb}/{source}/{model_id}/{protocol}/"
-
-		# 2. Prediction sources (alphafold, colabfold, etc.)
-		for source in config.get("prediction_sources", []):
-			# Scan filesystem directly for completed prediction runs
-			pred_dir = f"results/gromacs/{pdb}/{source}"
-			if os.path.exists(pred_dir):
-				for model_id in os.listdir(pred_dir):
-					model_path = os.path.join(pred_dir, model_id)
-					if os.path.isdir(model_path):
-						for proto in os.listdir(model_path):
-							done_file = os.path.join(model_path, proto, "md_results", "md_completed.txt")
-							if os.path.exists(done_file):
-								#targets.append(f"data/gmx_rerun/{pdb}/{source}/{model_id}/{proto}/gmx_rerun_energies_parsed.csv")
-								targets.append(f"results/analysis/{pdb}/{source}/{model_id}/{proto}/scored_united_data.csv")
-
-	return targets
+	return resolve_rerun_energy_targets(config)
 
 def parse_mm_energy_xvg(xvg_file):
 	headers = []
@@ -85,8 +50,7 @@ def parse_mm_energy_xvg(xvg_file):
 rule schedule_custom_rerun:
 	input:
 		custom_mdp = "results/gromacs/{pdb}/{source}/{model_id}/{protocol}/generated.mdp",
-		gro = "results/gromacs/{pdb}/{source}/{model_id}/{protocol}/md_results/{pdb}_{source}_{model_id}_{protocol}_md.gro",
-		#top = "results/gromacs/{pdb}/{source}/{model_id}/{protocol}/topol.top",
+		gro = "results/gromacs/{pdb}/{source}/{model_id}/standard_100ns/after_cg.gro",
 		top = "results/gromacs/{pdb}/{source}/{model_id}/standard_100ns/topol.top",
 		xtc = "results/gromacs/{pdb}/{source}/{model_id}/{protocol}/md_results/{pdb}_{source}_{model_id}_{protocol}_md.xtc",
 		done = "results/gromacs/{pdb}/{source}/{model_id}/{protocol}/md_results/md_completed.txt",
@@ -135,26 +99,6 @@ rule schedule_custom_rerun:
 			log_file.write(f"Successfully generated {output.modified_mdp}\n")
 
 		# Operations outside log_file scope:
-		shutil.copy(input.gro, output.gro)
-		shutil.copy(input.top, output.top)
-		shutil.copy(input.xtc, output.xtc)
-
-rule schedule_std100_rerun:
-	input:
-		mdp = 'config/gromacs_settings/protSOLenergygrp/md.mdp',
-		gro = "results/gromacs/{pdb}/{source}/{model_id}/standard_100ns/md_results/{pdb}_{source}_{model_id}_md.gro",
-		top = "results/gromacs/{pdb}/{source}/{model_id}/standard_100ns/topol.top",
-		xtc = "results/gromacs/{pdb}/{source}/{model_id}/standard_100ns/md_results/{pdb}_{source}_{model_id}_md.xtc",
-		done = "results/gromacs/{pdb}/{source}/{model_id}/standard_100ns/md_results/md_completed.txt",
-	output:
-		mdp = "results/gmx_rerun/{pdb}/{source}/{model_id}/standard_100ns/protsolenergygrps.mdp",
-		gro = "results/gmx_rerun/{pdb}/{source}/{model_id}/standard_100ns/original.gro",
-		top = "results/gmx_rerun/{pdb}/{source}/{model_id}/standard_100ns/original.top",
-		xtc = "results/gmx_rerun/{pdb}/{source}/{model_id}/standard_100ns/original.xtc",
-	run:
-		os.makedirs(os.path.dirname(output.mdp), exist_ok=True)
-
-		shutil.copy(input.mdp, output.mdp)
 		shutil.copy(input.gro, output.gro)
 		shutil.copy(input.top, output.top)
 		shutil.copy(input.xtc, output.xtc)

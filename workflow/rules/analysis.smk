@@ -3,30 +3,25 @@
 #TODO: dH vs dRMSD
 #TODO:
 #TODO:
-import pandas as pd
+import os
 import sys
+import pandas as pd
+
+sys.path.insert(0, os.path.abspath("workflow/lib"))
+from config_resolver import get_empirical_protocols, get_enabled_prediction_sources, get_pdbs
+
 
 def get_analysis_targets(config):
 	targets = []
 
-	for pdb in config.get("pdbs", []):
-		# handle empiricals
-		empirical_base = f'results/gromacs/{pdb}/empirical/canonical_structure'
-		# Gather custom protocols and standard_100ns
-		custom_entries = config.get("custom_simulations", {}).get(pdb, {}).get("empirical_canonical_structure", [])
-		protocols = [e["protocol"] for e in custom_entries if "protocol" in e]
-		if not protocols:
-			protocols = ["standard_100ns"]
-			
-		for proto in protocols:
+	for pdb in get_pdbs(config):
+		empirical_base = f"results/gromacs/{pdb}/empirical/canonical_structure"
+		for proto in get_empirical_protocols(config, pdb):
 			done_file = f"{empirical_base}/{proto}/md_results/md_completed.txt"
 			if os.path.exists(done_file):
 				targets.append(f"results/analysis/plots/{pdb}/empirical/canonical_structure/{proto}/analysis_complete.txt")
-		#parsed_energies = "data/gmx_rerun/{pdb}/{source}/{model_id}/{protocol}/"
 
-		# 2. Prediction sources (alphafold, colabfold, etc.)
-		for source in config.get("prediction_sources", []):
-			# Scan filesystem directly for completed prediction runs
+		for source in get_enabled_prediction_sources(config, pdb):
 			pred_dir = f"results/gromacs/{pdb}/{source}"
 			if os.path.exists(pred_dir):
 				for model_id in os.listdir(pred_dir):
@@ -36,7 +31,7 @@ def get_analysis_targets(config):
 							done_file = os.path.join(model_path, proto, "md_results", "md_completed.txt")
 							if os.path.exists(done_file):
 								targets.append(f"results/analysis/plots/{pdb}/{source}/{model_id}/{proto}/analysis_complete.txt")
-	
+
 	return targets
 
 rule absolute_analysis_pdb:
@@ -49,20 +44,21 @@ rule absolute_analysis_pdb:
 		"results/analysis/plots/{pdb}/{source}/{model_id}/{protocol}/rmsdframe0_vs_hof.png",
 		"results/analysis/plots/{pdb}/{source}/{model_id}/{protocol}/rmsdemcan_vs_hof.png",
 		"results/movies/{pdb}/{source}/{model_id}/{protocol}_md_trajectory.mov",
-		#"results/analysis/{pdb}/{source}/{model_id}/{protocol}/gmx_rmsd.xvg",
-		#"results/analysis/{pdb}/{source}/{model_id}/{protocol}/gmx_rmsf.xvg",
-		#"results/analysis/{pdb}/{source}/{model_id}/{protocol}/gmx_gyrate.xvg",
-		#"results/analysis/{pdb}/{source}/{model_id}/{protocol}/gmx_sasa.xvg",
-		#"results/analysis/{pdb}/{source}/{model_id}/{protocol}/gmx_dssp_num.xvg",
-		#"results/analysis/{pdb}/{source}/{model_id}/{protocol}/gmx_summary.csv",
-		#"results/analysis/{pdb}/{source}/{model_id}/{protocol}/gmx_energies_parsed.csv",
-		"results/analysis/{pdb}/{source}/{model_id}/standard_100ns/gmx_rmsd.xvg",
-		"results/analysis/{pdb}/{source}/{model_id}/standard_100ns/gmx_rmsf.xvg",
-		"results/analysis/{pdb}/{source}/{model_id}/standard_100ns/gmx_gyrate.xvg",
-		"results/analysis/{pdb}/{source}/{model_id}/standard_100ns/gmx_sasa.xvg",
-		"results/analysis/{pdb}/{source}/{model_id}/standard_100ns/gmx_dssp_num.xvg",
-		"results/analysis/{pdb}/{source}/{model_id}/standard_100ns/gmx_summary.csv",
-		"results/analysis/{pdb}/{source}/{model_id}/standard_100ns/gmx_energies_parsed.csv",
+		"results/analysis/{pdb}/{source}/{model_id}/{protocol}/gmx_rmsd.xvg",
+		"results/analysis/{pdb}/{source}/{model_id}/{protocol}/gmx_rmsf.xvg",
+		"results/analysis/{pdb}/{source}/{model_id}/{protocol}/gmx_gyrate.xvg",
+		"results/analysis/{pdb}/{source}/{model_id}/{protocol}/gmx_sasa.xvg",
+		"results/analysis/{pdb}/{source}/{model_id}/{protocol}/gmx_dssp_num.xvg",
+		"results/analysis/{pdb}/{source}/{model_id}/{protocol}/gmx_summary.csv",
+		"results/analysis/{pdb}/{source}/{model_id}/{protocol}/gmx_energies_parsed.csv",
+		#"results/analysis/{pdb}/{source}/{model_id}/standard_100ns/gmx_rmsd.xvg",
+		#"results/analysis/{pdb}/{source}/{model_id}/standard_100ns/gmx_rmsf.xvg",
+		#"results/analysis/{pdb}/{source}/{model_id}/standard_100ns/gmx_gyrate.xvg",
+		#"results/analysis/{pdb}/{source}/{model_id}/standard_100ns/gmx_sasa.xvg",
+		#"results/analysis/{pdb}/{source}/{model_id}/standard_100ns/gmx_dssp_num.xvg",
+		#"results/analysis/{pdb}/{source}/{model_id}/standard_100ns/gmx_summary.csv",
+		#"results/analysis/{pdb}/{source}/{model_id}/standard_100ns/gmx_energies_parsed.csv",
+
 		#"data/united/{pdb}/{source}/{model_id}/{protocol}/united_data.csv",
 		#"results/gmx_rerun/{pdb}/{source}/{model_id}/{protocol}/rerun_energy.edr" #just so it gets pulled thru
 
@@ -127,17 +123,15 @@ rule plot_rmsd_to_em_canonical_vs_hof:
 #	output:
 #		touch("results/analysis/plots/{pdb}/{source}/{model_id}/{protocol}/analysis_complete.txt")
 
-# Helper function to resolve filename stems across standard vs custom protocols
+# Helper function to resolve filename stems across protocols
 def get_md_file_prefix(wildcards):
-	if wildcards.protocol == "standard_100ns":
-		return f"{wildcards.pdb}_{wildcards.source}_{wildcards.model_id}_md"
 	return f"{wildcards.pdb}_{wildcards.source}_{wildcards.model_id}_{wildcards.protocol}_md"
 
 rule GMX_rmsd:
 	input:
 		done = "results/gromacs/{pdb}/{source}/{model_id}/{protocol}/md_results/md_completed.txt",
-		xtc_md = lambda wildcards: f"results/gromacs/{wildcards.pdb}/{wildcards.source}/{wildcards.model_id}/{wildcards.protocol}/md_results/{get_md_file_prefix(wildcards)}.xtc",
-		tpr_md = lambda wildcards: f"results/gromacs/{wildcards.pdb}/{wildcards.source}/{wildcards.model_id}/{wildcards.protocol}/JOB/{get_md_file_prefix(wildcards)}.tpr"
+		xtc_md = "results/gromacs/{pdb}/{source}/{model_id}/{protocol}/md_results/{pdb}_{source}_{model_id}_{protocol}_md.xtc",
+		tpr_md = "results/gromacs/{pdb}/{source}/{model_id}/{protocol}/md_results/{pdb}_{source}_{model_id}_{protocol}_md.tpr",
 	output:
 		rmsd = "results/analysis/{pdb}/{source}/{model_id}/{protocol}/gmx_rmsd.xvg"
 	log:
@@ -154,8 +148,8 @@ rule GMX_rmsd:
 rule GMX_rmsf:
 	input:
 		done = "results/gromacs/{pdb}/{source}/{model_id}/{protocol}/md_results/md_completed.txt",
-		xtc_md = lambda wildcards: f"results/gromacs/{wildcards.pdb}/{wildcards.source}/{wildcards.model_id}/{wildcards.protocol}/md_results/{get_md_file_prefix(wildcards)}.xtc",
-		tpr_md = lambda wildcards: f"results/gromacs/{wildcards.pdb}/{wildcards.source}/{wildcards.model_id}/{wildcards.protocol}/JOB/{get_md_file_prefix(wildcards)}.tpr"
+		xtc_md = "results/gromacs/{pdb}/{source}/{model_id}/{protocol}/md_results/{pdb}_{source}_{model_id}_{protocol}_md.xtc",
+		tpr_md = "results/gromacs/{pdb}/{source}/{model_id}/{protocol}/md_results/{pdb}_{source}_{model_id}_{protocol}_md.tpr",
 	output:
 		rmsf = "results/analysis/{pdb}/{source}/{model_id}/{protocol}/gmx_rmsf.xvg"
 	log:
@@ -170,8 +164,8 @@ rule GMX_rmsf:
 		"""
 rule GMX_MM_energies:
 	input:
-		edr_md = lambda wildcards: f"results/gromacs/{wildcards.pdb}/{wildcards.source}/{wildcards.model_id}/{wildcards.protocol}/md_results/{get_md_file_prefix(wildcards)}.edr",
-		tpr_md = lambda wildcards: f"results/gromacs/{wildcards.pdb}/{wildcards.source}/{wildcards.model_id}/{wildcards.protocol}/JOB/{get_md_file_prefix(wildcards)}.tpr"
+		edr_md = "results/gromacs/{pdb}/{source}/{model_id}/{protocol}/md_results/{pdb}_{source}_{model_id}_{protocol}_md.edr",
+		tpr_md = "results/gromacs/{pdb}/{source}/{model_id}/{protocol}/md_results/{pdb}_{source}_{model_id}_{protocol}_md.tpr",
 	output:
 		energies = "results/analysis/{pdb}/{source}/{model_id}/{protocol}/gmx_energies.xvg"
 	log:
@@ -343,11 +337,11 @@ rule GMX_analysis:
 			
 			df = pd.DataFrame(data, columns=["time_raw", value_col_name])
 			
-			# Detect if time is in ps (> 500) or ns and standardize to time_ns rounded to 3 decimals
+			# Detect ps (> 500) vs ns and enforce float64 rounded to 2 decimals
 			if df["time_raw"].max() > 500:
-				df["time_ns"] = (df["time_raw"] / 1000.0).round(3)
+				df["time_ns"] = (df["time_raw"] / 1000.0).astype(float).round(2)
 			else:
-				df["time_ns"] = df["time_raw"].round(3)
+				df["time_ns"] = df["time_raw"].astype(float).round(2)
 				
 			return df[["time_ns", value_col_name]]
 
@@ -357,7 +351,7 @@ rule GMX_analysis:
 			df_sasa = parse_xvg(input.sasa, "sasa_nm2")
 			df_dssp = parse_xvg(input.dssp_num, "dssp_structures")
 
-			# Merge on standardized time_ns
+			# Merge on standardized time_ns float keys
 			df_summary = df_rmsd.merge(df_gyrate, on="time_ns", how="outer")
 			df_summary = df_summary.merge(df_sasa, on="time_ns", how="outer")
 			df_summary = df_summary.merge(df_dssp, on="time_ns", how="outer")

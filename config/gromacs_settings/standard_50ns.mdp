@@ -1,0 +1,38 @@
+; Standard 50ns Production MDP (50,000 ps) - Short 300K stability check for conformational sampling decoys
+cpp                     = /usr/bin/cpp
+constraints             = all-bonds
+continuation            = no
+integrator              = md
+nsteps                  = 25000000    ; 50 ns (2 fs * 25,000,000)
+dt                      = 0.002
+nstxout                 = 0
+nstvout                 = 0
+nstfout                 = 0
+nstenergy               = 250000      ; 500 ps
+nstlog                  = 250000      ; 500 ps
+nstxout-compressed      = 250000      ; 500 ps
+compressed-x-grps       = System
+
+nstlist                 = 10
+ns_type                 = grid
+coulombtype             = PME
+cutoff-scheme           = Verlet
+fourierspacing          = 0.12
+rlist                   = 1.1
+rcoulomb                = 1.1
+rvdw                    = 1.1
+
+Tcoupl                  = v-rescale
+tc-grps                 = Protein non-Protein
+tau_t                   = 0.1 0.1
+ref_t                   = 300 300
+
+Pcoupl                  = Parrinello-Rahman
+tau_p                   = 2.0
+compressibility         = 4.5e-5
+ref_p                   = 1.0
+refcoord_scaling        = all
+
+gen_vel                 = yes
+gen_temp                = 300
+gen_seed                = 28480426

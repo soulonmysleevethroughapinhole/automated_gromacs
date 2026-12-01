@@ -2,6 +2,7 @@ import os
 import time
 import logging
 import subprocess
+import tarfile
 import yaml
 import shutil
 
@@ -107,6 +108,49 @@ class HPCJobManager:
 			return int(res.stdout.strip()) > 0
 		except ValueError:
 			return False
+
+	def stage_job_archive(self, job_dir: str) -> str:
+		"""Packages local job_dir into JOB.tar.gz and rsyncs it to remote_dir/JOB.tar.gz."""
+		job_dir_abs = os.path.abspath(job_dir)
+		job_targz = f"{job_dir_abs}.tar.gz"
+		self.logger.info("Archiving directory '%s' into '%s'...", job_dir_abs, job_targz)
+
+		with tarfile.open(job_targz, "w:gz") as tar:
+			for fn in sorted(os.listdir(job_dir_abs)):
+				p = os.path.join(job_dir_abs, fn)
+				tar.add(p, arcname=os.path.basename(fn))
+
+		remote_target = self.remote_dir.strip()
+		self.logger.info("Deploying archive to remote target %s:%s/JOB.tar.gz", self.ssh_target, remote_target)
+
+		self._run_ssh(f"mkdir -p '{remote_target}'", check=True)
+		rsync_cmd = [
+			"rsync",
+			"-e", "ssh -o BatchMode=yes",
+			"-avz",
+			job_targz,
+			f"{self.ssh_target}:{remote_target}/JOB.tar.gz",
+		]
+		subprocess.run(rsync_cmd, check=True, capture_output=True, text=True)
+		verify_res = self._run_ssh(f"test -f '{remote_target}/JOB.tar.gz' && echo YES || echo NO")
+		if verify_res.returncode != 0 or "YES" not in verify_res.stdout:
+			raise RuntimeError(f"Remote payload verification failed for {remote_target}/JOB.tar.gz")
+		return job_targz
+
+	def get_remote_file_size(self, candidate_filenames: list[str]) -> int:
+		"""Queries exact byte size on remote HPC for the first matching candidate filename."""
+		remote_target = self.remote_dir.strip()
+		probes = []
+		for fn in candidate_filenames:
+			probes.append(f"stat -c %s '{remote_target}/JOB/{fn}' 2>/dev/null")
+			probes.append(f"stat -c %s '{remote_target}/{fn}' 2>/dev/null")
+		cmd = " || ".join(probes) + " || echo 0"
+		res = self._run_ssh(cmd)
+		if res and res.stdout:
+			line = res.stdout.strip().splitlines()[-1].strip()
+			if line.isdigit():
+				return int(line)
+		return 0
 
 
 	def submit_job(self, unpack_job_archive: bool = True) -> str:
@@ -240,12 +284,14 @@ class HPCJobManager:
 						status_msg += "Waiting for trajectory metrics output...\n"
 
 					self.logger.info("Heartbeat Job %s: Running", job_id)
+					os.makedirs(os.path.dirname(self.local_status_file), exist_ok=True)
 					with open(self.local_status_file, "a") as f:
 						f.write(status_msg + "-" * 50 + "\n")
 
 				else:
 					status_msg = f"[{timestamp}][JOB {job_id} QUEUED] State: {job_state}\n"
 					self.logger.info("Heartbeat Job %s: Queued (%s)", job_id, job_state)
+					os.makedirs(os.path.dirname(self.local_status_file), exist_ok=True)
 					with open(self.local_status_file, "a") as f:
 						f.write(status_msg + "-" * 50 + "\n")
 

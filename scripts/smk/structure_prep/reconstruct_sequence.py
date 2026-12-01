@@ -56,23 +56,27 @@ def build_residue_table(metadata: Dict[str, Any], structure: PDB.Structure.Struc
     full_sequence = get_sequence_from_metadata(metadata)
     full_letters = [aa for aa in full_sequence if aa.isalpha()]
 
-    # Extract missing residue numbers from metadata
+    # Pick the single biological chain from the structure
+    model = structure[0]
+    if chain_id in model:
+        chain = model[chain_id]
+    else:
+        chain = next(iter(model.get_chains()))
+    actual_chain_id = chain.id
+
+    # Extract missing residue numbers belonging ONLY to actual_chain_id
     missing_positions = set()
     structural_issues = metadata.get("structural_issues", {}) or {}
     for item in structural_issues.get("missing_residues", []) or []:
+        item_chain = item.get("chain")
+        if item_chain is not None and str(item_chain).strip() != actual_chain_id:
+            continue
         seq_num = item.get("residue_number")
         if seq_num is not None:
             try:
                 missing_positions.add(int(seq_num))
             except ValueError:
                 pass
-
-    # Pick the chain from the structure
-    model = structure[0]
-    if chain_id in model:
-        chain = model[chain_id]
-    else:
-        chain = next(iter(model.get_chains()))
 
     observed = {}
     for residue in chain:
@@ -94,7 +98,7 @@ def build_residue_table(metadata: Dict[str, Any], structure: PDB.Structure.Struc
             real = "X"
 
         rows.append({
-            "chainID": chain_id,
+            "chainID": actual_chain_id,
             "seqnum": seqnum,
             "recorded_residue": recorded,
             "real_residue": real,

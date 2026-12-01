@@ -1,259 +1,132 @@
+# =============================================================================
+# 1. EXPERIMENT TARGETS  (Lab members only need to edit this section)
+# =============================================================================
+# - Adding a PDB with `{}` runs ONLY the empirical reference (`standard_100ns`).
+# - Prediction sources and additional protocols are strictly opt-in per PDB.
+# - Only enabled prediction sources require a raw `.zip` archive on disk.
+#
+# Per-source options under `predictions`:
+#   protocols:           List of protocols from Section 4 (default: [standard_100ns])
+#   models:              'screened' (default: RMSD >= rmsd_min_threshold),
+#                        'all' (run every extracted model), or
+#                        an explicit list e.g. [model_1, model_3]
+#   rmsd_min_threshold:  Optional per-source RMSD cutoff in Angstroms
+#   local_mopac:         Optional boolean (default: false -> HPC Slurm array job;
+#                        true -> parallel single-threaded local MOPAC pool)
 
-#targets:
-#  7UU9:
-#    length_ns: 100
-#  7KPH:
-#    length_ns: 500
+targets:
+  1J8I:
+    # empirical: [standard_100ns]          # implicit default; uncomment to customize
+    predictions:
+      colabfold_ensemblesampling:
+        protocols: [standard_100ns]
+        models: screened
+        local_mopac: true
+      # colabfold_base:
+      #   protocols: [standard_100ns]
+      # alphafold:
+      #   protocols: [standard_100ns]
+      #   models: [model_1]
 
-default_compute_target: HPC # local, hpc
-#default_compute_target: local # local, hpc
-# When true (default), resolve_targets requests the MD execution sentinel for
-# already-scheduled jobs, so a single snakemake invocation schedules AND runs
-# the MD (blocking on the HPC monitor until results are synced locally).
-# Set to false to restore the legacy behaviour of stopping after scheduling.
-run_md_after_scheduling: true
-# are these even used
+  # Minimal example — runs empirical reference (`standard_100ns`) ONLY:
+  # 7UU9: {}
+
+
+# =============================================================================
+# 2. GLOBAL DEFAULTS  (Fallback values when omitted under `targets:`)
+# =============================================================================
+defaults:
+  empirical_protocols: [standard_100ns]
+  prediction_protocols: [standard_100ns]
+  rmsd_min_threshold: 1.5                  # Screen out predicted models < 1.5 A from empirical
+  model_selection: screened                # 'screened' | 'all'
+  run_energy_rerun: true                   # Run gmx mdrun -rerun energy scoring on completed runs
+  local_mopac: false                       # Default: submit frame MOPAC jobs as HPC Slurm arrays
+  local_mopac_workers: 8                   # Parallel 1-thread workers when local_mopac: true
+
+
+# =============================================================================
+# 3. PREDICTION SOURCE REGISTRY  (Defines where raw zips live & how to parse them)
+# =============================================================================
+# `mode: local`  -> runs LocalColabFold (`colabfold_batch`, configurable via COLABFOLD_BIN in .env)
+#                   unless a pre-generated zip already exists in `archive_dir`.
+# `mode: manual` -> expects a pre-generated zip inside `archive_dir/<PDB>/<source>_<PDB>_raw.zip`.
+sources:
+  alphafold:
+    type: alphafold                        # .cif models + AlphaFold Server JSONs
+    mode: manual
+    archive_dir: data/manual_predictions/alphafold
+    settings:
+      template: "No template"
+  colabfold_base:
+    type: colabfold                        # .pdb models indexed by rank_001..rank_0NN
+    mode: local
+    archive_dir: data/manual_predictions/colabfold
+    settings:
+      model_type: "alphafold2_ptm"
+      msa_mode: "mmseqs2_uniref_env"
+      max_msa: "None"
+      use_dropout: false
+      pair_mode: "unpaired"
+      num_recycles: 3
+      use_amber: false
+      templates: false
+      num_seeds: 1
+      random_seed: 0
+  colabfold_ensemblesampling:
+    type: colabfold                        # multi-seed ColabFold ensemble (15-50 decoys)
+    mode: local
+    archive_dir: data/manual_predictions/colabfold_ensemblesampling
+    settings:
+      model_type: "alphafold2_ptm"
+      msa_mode: "mmseqs2_uniref_env"
+      max_msa: "16:32"
+      use_dropout: true
+      pair_mode: "unpaired"
+      num_recycles: 3
+      use_amber: false
+      templates: false
+      num_seeds: 3
+      random_seed: 0
+
+
+# =============================================================================
+# 4. MD PROTOCOL CATALOG  (Maps protocol names -> static .mdp templates)
+# =============================================================================
 protocols:
+  standard_50ns:
+    mdp_file: "config/gromacs_settings/standard_50ns.mdp"
+    length_ns: 50
+    description: "Short 50 ns 300 K stability MD for ensemble decoy screening"
   standard_100ns:
-    mdp_file: "config/gromacs_settings/interruptable_config_ultimate/md.mdp"
+    mdp_file: "config/gromacs_settings/standard_100ns.mdp"
     length_ns: 100
-    default_compute: "local"
-  simulated_annealing: #eh whatever maybe these arent needed anyway
-    mdp_file: "config/gromacs_settings/simulated_annealation/anneal.mdp"
+    description: "Standard 100 ns 300 K reference and decoy stability MD"
+  extended_1us:
+    mdp_file: "config/gromacs_settings/extended_1us.mdp"
     length_ns: 1000
-    default_compute: "HPC"  # Shorter runs can be kept local!
-  extended_1000ns:
-    mdp_file: "config/gromacs_settings/extended/extended_1000ns.mdp"
+    description: "Extended 1 us 300 K production MD"
+  extended_2us:
+    mdp_file: "config/gromacs_settings/extended_2us.mdp"
+    length_ns: 2000
+    description: "Extended 2 us 300 K production MD"
+  extended_10us:
+    mdp_file: "config/gromacs_settings/extended_10us.mdp"
+    length_ns: 10000
+    description: "Extended 10 us 300 K production MD"
+  simulated-annealing_1000ns:
+    mdp_file: "config/gromacs_settings/simulated-annealing_1000ns.mdp"
     length_ns: 1000
-    default_compute: "HPC"
-
-#####################################
-###### PDBs to prep and screen ######
-#####################################
-# Protein list
-# Target structures to pull and model
-pdbs:
-  - 7UU9
-  - 7JPY
-  - 8A55
-  - 9UCN
-  - 7KQW
-  - 6WEY 
-  - 7KPH
-
-# Prediction settings
-prediction_sources:
-  - alphafold
-  - colabfold
-model_numbers: [1, 2, 3, 4, 5]  
-
-# Alignment filtering parameters
-rmsd_min_threshold: 1.5  # Ensure models are structurally unique/divergent enough before running MD sims
-
-manual_prediction_dirs:
-  alphafold: data/manual_predictions/alphafold/
-  colabfold: data/manual_predictions/colabfold/
-
-#####################################
-###### MD logic overrides
-###### - for < threshold screens
-###### - for long runs
-###### - for specialty requests like simulated annelation
-#####################################
-
-## Overrides for specific target runs
-custom_simulations:
-  6WEY:
-    empirical_canonical_structure:
-      #- protocol: 'simulated_annealing-1us+300K@0ns&450K@400ns&300K@900ns'
-      - protocol: 'simulated-annealing_1000ns'
-        compute_target: "HPC"
-        #length_ns: 1000
-        temperature_schedule:
-          - { time_ns: 0, temp_k: 300 }
-          - { time_ns: 400, temp_k: 450 }
-          - { time_ns: 900, temp_k: 300 } # NOTE: maybe if two SA runs are scheduled w same temp schedule, then 2nd can be run as an extension 
-      - protocol: 'extended_1us'
-        compute_target: "HPC"
-        md_to_extend: "standard_100ns"
-      - protocol: 'extended_10us'
-        compute_target: "HPC"
-        md_to_extend: 'extended_1us'
-      - protocol: 'simulated-annealing_1us_HCS'
-        compute_target: "HPC"
-        temperature_schedule:
-          - { time_ns: 0, temp_k: 300 }
-          - { time_ns: 100, temp_k: 450 }
-          - { time_ns: 800, temp_k: 450 }
-          - { time_ns: 900, temp_k: 300 }
-    alphafold_model_1:
-      - protocol: 'standard_100ns'
-        compute_target: 'HPC'
-      - protocol: 'simulated-annealing_1us_HCS'
-        compute_target: "HPC"
-        temperature_schedule:
-          - { time_ns: 0, temp_k: 300 }
-          - { time_ns: 100, temp_k: 450 }
-          - { time_ns: 800, temp_k: 450 }
-          - { time_ns: 900, temp_k: 300 }
-  7KPH:
-    empirical_canonical_structure:
-      - protocol: 'simulated-annealing_1000ns_gyorsfűtés'
-        compute_target: "HPC"
-        temperature_schedule:
-          - { time_ns: 0, temp_k: 300 }
-          - { time_ns: 100, temp_k: 450 }
-          - { time_ns: 500, temp_k: 300 }
-      #- protocol: 'simulated-annealing_1us_HCS' # BOX SIZE BAD CAUSING BAD RUNS TOO HOT TOO
-      #  compute_target: "HPC"
-      #  temperature_schedule:
-      #    - { time_ns: 0, temp_k: 300 }
-      #    - { time_ns: 100, temp_k: 450 }
-      #    - { time_ns: 800, temp_k: 450 }
-      #    - { time_ns: 900, temp_k: 300 }
-      - protocol: 'simulated-annealing_2000ns'
-        compute_target: "HPC"
-        temperature_schedule:
-          - { time_ns: 0, temp_k: 300 }
-          - { time_ns: 400, temp_k: 450 }
-          - { time_ns: 900, temp_k: 300 }
-      - protocol: 'extended_1us'
-        compute_target: "HPC"
-        md_to_extend: "standard_100ns"
-      - protocol: 'extended_2us'
-        compute_target: "HPC"
-        md_to_extend: 'extended_1us'
-    alphafold_model_1:
-      - protocol: 'standard_100ns'
-        compute_target: 'HPC'
-      - protocol: 'simulated-annealing_1us_HCS'
-        compute_target: "HPC"
-        temperature_schedule:
-          - { time_ns: 0, temp_k: 300 }
-          - { time_ns: 100, temp_k: 450 }
-          - { time_ns: 800, temp_k: 450 }
-          - { time_ns: 900, temp_k: 300 }
-  7UU9:
-    empirical_canonical_structure:
-      - protocol: 'standard_100ns'
-        compute_target: "HPC"
-      - protocol: 'simulated-annealing_1us_HCS'
-        compute_target: "HPC"
-        temperature_schedule:
-          - { time_ns: 0, temp_k: 300 }
-          - { time_ns: 100, temp_k: 450 }
-          - { time_ns: 800, temp_k: 450 }
-          - { time_ns: 900, temp_k: 300 }
-
-    alphafold_model_1:
-      - protocol: 'standard_100ns'
-        compute_target: 'HPC'
-      - protocol: 'simulated-annealing_1us_HCS'
-        compute_target: "HPC"
-        temperature_schedule:
-          - { time_ns: 0, temp_k: 300 }
-          - { time_ns: 100, temp_k: 450 }
-          - { time_ns: 800, temp_k: 450 }
-          - { time_ns: 900, temp_k: 300 }
-
-  7KQW:
-    empirical_canonical_structure:
-      - protocol: 'standard_100ns'
-        compute_target: 'HPC'
-      - protocol: 'simulated-annealing_1us_HCS'
-        compute_target: "HPC"
-        temperature_schedule:
-          - { time_ns: 0, temp_k: 300 }
-          - { time_ns: 100, temp_k: 450 }
-          - { time_ns: 800, temp_k: 450 }
-          - { time_ns: 900, temp_k: 300 }
-
-    alphafold_model_1:
-      - protocol: 'standard_100ns'
-        compute_target: 'HPC'
-      - protocol: 'simulated-annealing_1us_HCS'
-        compute_target: "HPC"
-        temperature_schedule:
-          - { time_ns: 0, temp_k: 300 }
-          - { time_ns: 100, temp_k: 450 }
-          - { time_ns: 800, temp_k: 450 }
-          - { time_ns: 900, temp_k: 300 }
-    colabfold_model_1:
-      - protocol: 'standard_100ns'
-        compute_target: 'HPC'
-      - protocol: 'simulated-annealing_1us_HCS'
-        compute_target: "HPC"
-        temperature_schedule:
-          - { time_ns: 0, temp_k: 300 }
-          - { time_ns: 100, temp_k: 450 }
-          - { time_ns: 800, temp_k: 450 }
-          - { time_ns: 900, temp_k: 300 }
-    colabfold_model_2:
-      - protocol: 'standard_100ns'
-        compute_target: 'HPC'
-      - protocol: 'simulated-annealing_1us_HCS'
-        compute_target: "HPC"
-        temperature_schedule:
-          - { time_ns: 0, temp_k: 300 }
-          - { time_ns: 100, temp_k: 450 }
-          - { time_ns: 800, temp_k: 450 }
-          - { time_ns: 900, temp_k: 300 }
-    colabfold_model_3:
-      - protocol: 'standard_100ns'
-        compute_target: 'HPC'
-      - protocol: 'simulated-annealing_1us_HCS'
-        compute_target: "HPC"
-        temperature_schedule:
-          - { time_ns: 0, temp_k: 300 }
-          - { time_ns: 100, temp_k: 450 }
-          - { time_ns: 800, temp_k: 450 }
-          - { time_ns: 900, temp_k: 300 }
-    colabfold_model_4:
-      - protocol: 'standard_100ns'
-        compute_target: 'HPC'
-      - protocol: 'simulated-annealing_1us_HCS'
-        compute_target: "HPC"
-        temperature_schedule:
-          - { time_ns: 0, temp_k: 300 }
-          - { time_ns: 100, temp_k: 450 }
-          - { time_ns: 800, temp_k: 450 }
-          - { time_ns: 900, temp_k: 300 }
-    colabfold_model_5:
-      - protocol: 'standard_100ns'
-        compute_target: 'HPC'
-      - protocol: 'simulated-annealing_1us_HCS'
-        compute_target: "HPC"
-        temperature_schedule:
-          - { time_ns: 0, temp_k: 300 }
-          - { time_ns: 100, temp_k: 450 }
-          - { time_ns: 800, temp_k: 450 }
-          - { time_ns: 900, temp_k: 300 }
-  8A55:
-    empirical_canonical_structure:
-      - protocol: 'simulated-annealing_1us_HCS'
-        compute_target: "HPC"
-        temperature_schedule:
-          - { time_ns: 0, temp_k: 300 }
-          - { time_ns: 100, temp_k: 450 }
-          - { time_ns: 800, temp_k: 450 }
-          - { time_ns: 900, temp_k: 300 }
-  9UCN:
-    empirical_canonical_structure:
-      - protocol: 'simulated-annealing_1us_HCS'
-        compute_target: "HPC"
-        temperature_schedule:
-          - { time_ns: 0, temp_k: 300 }
-          - { time_ns: 100, temp_k: 450 }
-          - { time_ns: 800, temp_k: 450 }
-          - { time_ns: 900, temp_k: 300 }
-
-
-#      - protocol: "simulated_annealing"
-#      - compute_target: "local"
-#    alphafold_model_1:
-#      - protocol: 'standard' 
-#      - compute_target: "HPC"
-#      - protocol: "extended"
-#       target_ns: 1000
-#      - compute_target: "local"
-
+    description: "Legacy 1000 ns simulated annealing (archived)"
+  simulated-annealing_1us_HCS:
+    mdp_file: "config/gromacs_settings/simulated-annealing_1us_HCS.mdp"
+    length_ns: 1000
+    description: "Legacy 1 us HCS simulated annealing (archived)"
+  simulated-annealing_1000ns_gyorsfűtés:
+    mdp_file: "config/gromacs_settings/simulated-annealing_1000ns_gyorsfűtés.mdp"
+    length_ns: 1000
+    description: "Legacy 1000 ns fast-heat simulated annealing (archived)"
+  simulated-annealing_2000ns:
+    mdp_file: "config/gromacs_settings/simulated-annealing_2000ns.mdp"
+    length_ns: 2000
+    description: "Legacy 2000 ns simulated annealing (archived)"

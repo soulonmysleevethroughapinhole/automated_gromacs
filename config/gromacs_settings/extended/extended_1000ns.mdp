@@ -1,0 +1,38 @@
+; Extended 1000ns Production MDP (1,000,000 ps) from common minimized structure
+cpp                     = /usr/bin/cpp
+constraints             = all-bonds
+continuation            = no
+integrator              = md
+nsteps                  = 500000000   ; 1000 ns / 1 us (2 fs * 500,000,000)
+dt                      = 0.002
+nstxout                 = 0
+nstvout                 = 0
+nstfout                 = 0
+nstenergy               = 500000      ; 1000 ps
+nstlog                  = 500000      ; 1000 ps
+nstxout-compressed      = 500000      ; 1000 ps
+compressed-x-grps       = System
+
+nstlist                 = 10
+ns_type                 = grid
+coulombtype             = PME
+cutoff-scheme           = Verlet
+fourierspacing          = 0.12
+rlist                   = 1.1
+rcoulomb                = 1.1
+rvdw                    = 1.1
+
+Tcoupl                  = v-rescale
+tc-grps                 = Protein non-Protein
+tau_t                   = 0.1 0.1
+ref_t                   = 300 300
+
+Pcoupl                  = Parrinello-Rahman
+tau_p                   = 2.0
+compressibility         = 4.5e-5
+ref_p                   = 1.0
+refcoord_scaling        = all
+
+gen_vel                 = yes
+gen_temp                = 300
+gen_seed                = 28480426

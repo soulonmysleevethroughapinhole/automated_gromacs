@@ -92,10 +92,18 @@ class TestIsRemoteFinished:
 
 class TestGetActiveJobId:
     def test_parses_id_and_ignores_state(self, manager, fake_runner):
-        fake_runner.responses["squeue"] = CompletedProcess(0, "123456 R\n", "")
+        fake_runner.responses["squeue"] = CompletedProcess(
+            0, "123456 R md_1abc_A_1_standard_100ns\n", ""
+        )
         assert manager.get_active_job_id() == "123456"
         cmd = flat(fake_runner.calls[-1])
-        assert "-u testuser" in cmd and "-n md_1abc_A_1_standard_100ns" in cmd
+        assert "-u testuser" in cmd and "%i %t %j" in cmd
+
+    def test_strips_array_suffix(self, manager, fake_runner):
+        fake_runner.responses["squeue"] = CompletedProcess(
+            0, "14870191_[0-499%32] R md_1abc_A_1_standard_100ns\n", ""
+        )
+        assert manager.get_active_job_id() == "14870191"
 
     def test_none_when_queue_empty(self, manager, fake_runner):
         fake_runner.responses["squeue"] = CompletedProcess(0, "\n", "")
@@ -287,9 +295,10 @@ class TestExecutePipeline:
             CompletedProcess(0, "NO\n", ""),    # pre-check
             CompletedProcess(0, "YES\n", ""),   # post-monitor verification
         ])
-        # squeue -u (active-job lookup) finds the running job; note the sbatch
-        # command also contains "-n <jobname>", so keys must disambiguate.
-        fake_runner.responses["-u testuser"] = CompletedProcess(0, "4242 R\n", "")
+        # squeue -u (active-job lookup) finds the running job
+        fake_runner.responses["-u testuser"] = CompletedProcess(
+            0, "4242 R md_1abc_A_1_standard_100ns\n", ""
+        )
         fake_runner.add_sequence("squeue -j", [
             CompletedProcess(0, "R\n", ""),
             CompletedProcess(0, "", ""),
@@ -346,3 +355,23 @@ class TestGetSimulationProgress:
 
     def test_none_on_empty_output(self, fake_runner):
         assert hpc_engine.get_simulation_progress("host", "/remote") is None
+
+
+class TestStageAndSizeHelpers:
+    def test_stage_job_archive_packs_and_rsyncs(self, manager, fake_runner, tmp_path):
+        job_dir = tmp_path / "JOB"
+        job_dir.mkdir()
+        (job_dir / "test.tpr").write_bytes(b"tpr-data")
+        (job_dir / "test.job").write_text("#!/bin/bash\n")
+
+        fake_runner.responses["test -f"] = CompletedProcess(0, "YES\n", "")
+        archive_path = manager.stage_job_archive(str(job_dir))
+
+        assert os.path.exists(archive_path)
+        calls_text = " ".join(flat(c) for c in fake_runner.calls)
+        assert "rsync" in calls_text
+        assert f"{manager.remote_dir}/JOB.tar.gz" in calls_text
+
+    def test_get_remote_file_size_parses_stat(self, manager, fake_runner):
+        fake_runner.responses["stat -c %s"] = CompletedProcess(0, "4096\n", "")
+        assert manager.get_remote_file_size(["md.xtc"]) == 4096
